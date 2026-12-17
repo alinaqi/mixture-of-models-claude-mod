@@ -95,9 +95,11 @@ test('mom setup opencode --write refuses a file it cannot read as JSON, and leav
   assert.equal(JSON.parse(readFileSync(fresh, 'utf8')).model, 'palgu/auto')
 })
 
-test('mom with no command or an unknown one prints help and fails', () => {
-  assert.match(mom([]).stdout, /mom login/)
-  assert.equal(mom(['frobnicate']).status, 2)
+test('mom with an unknown command prints help and fails; mom help lists the commands', () => {
+  const r = mom(['frobnicate'])
+  assert.match(r.stdout, /mom login/)
+  assert.equal(r.status, 2)
+  assert.match(mom(['help']).stdout, /mom login/)
   assert.equal(existsSync(MOM), true)
 })
 
