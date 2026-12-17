@@ -71,7 +71,7 @@ export function bandTree(el, v, onPin) {
   return el.Box({ flexDirection: 'column', children: [status, row, v.theirs].filter(Boolean) })
 }
 
-const WHERE = { subscription: ' · child on your Claude subscription', codex: ' · Codex child' }
+const WHERE = { subscription: ' · child on your Claude subscription', codex: ' · Codex child', palgu: ' · Palgu child', 'palgu-flow': ' · Palgu Flow' }
 
 export function tagText(model, sessionModel, runner) {
   if (model === sessionModel) return '⇢ ' + model + ' · main session'

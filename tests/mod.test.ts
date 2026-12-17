@@ -1764,3 +1764,292 @@ test('an edit to model-config.json applies at the next prompt, without a restart
   await drain($.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5', messageCount: 1 }))
   expect(runs[0].argv[runs[0].argv.indexOf('--model') + 1]).toBe('gpt-6.2-sol')
 })
+
+// ADR 0006: the Palgu CLI as a child. A fake `palgu`: `--version`, `-p` and `flow status --json` through
+// process.run, `flow run --json` through process.spawn.
+const PALGU_VERSION = 'palgu 0.1.57 (agent 0.1.130)\n'
+const PALGU_STDERR = '↻ model: glm-5.3 (routing tier: standard)\nRun facts (measured, session 518ed7e7-67d8-49be-94fc-30648e59a93f):\n'
+
+function fakePalgu(on, runs: any[], answer = 'palgu answer') {
+  on('process.run', ($, e) => {
+    runs.push(e)
+    if (e.argv[0] === 'palgu' && e.argv[1] === '--version') return { value: { exitCode: 0, stdout: PALGU_VERSION, stderr: '' } }
+    if (e.argv[0] === 'palgu' && e.argv[1] === 'flow') return { value: { exitCode: 0, stdout: JSON.stringify({ flowId: e.argv[3], status: 'done', approved: [] }), stderr: '' } }
+    return { value: { exitCode: 0, stdout: answer + '\n', stderr: PALGU_STDERR } }
+  })
+}
+
+test('/route palgu runs palgu -p with the brief, the key and gateway in the environment only, and tags the answer', GW, async ($, on) => {
+  stubSession(on)
+  const runs: any[] = []
+  fakePalgu(on, runs)
+  const seen: string[] = []
+  recordSteps(on, seen)
+
+  const { pinned, result, done } = await pinnedTurn($, 'palgu', 'grep the repo for TODO comments and list the files')
+  expect(pinned.text).toContain('palgu')
+  expect(seen).toEqual([])
+  expect(result.answer).toBe('palgu answer')
+  const run = runs.find((r) => r.argv[1] === '-p')
+  expect(run.argv[0]).toBe('palgu')
+  expect(run.argv.length).toBe(3)
+  expect(run.argv[2]).toContain('grep the repo for TODO comments')
+  expect(run.argv.join(' ')).not.toContain('test-key')
+  expect(run.init.env.SROOTER_API_KEY).toBe('test-key')
+  expect(run.init.env.SROOTER_URL).toBe('https://api.palgu.ai')
+  expect(run.init.env.MAGGY_ROUTER_CHILD).toBe('1')
+  expect(run.init.cwd).toBe('/work')
+  expect(run.init.timeoutMs).toBe(600000)
+  expect(done.text).toContain('route: palgu')
+})
+
+test('the palgu --version probe runs once per session, before the first palgu turn', GW, async ($, on) => {
+  stubSession(on)
+  const runs: any[] = []
+  fakePalgu(on, runs)
+  recordSteps(on, [])
+  await pinnedTurn($, 'palgu', 'grep the repo for TODO comments and list the files')
+  await $.prompt.submit({ text: 'list the exported functions of hooks/lib/vet.js' })
+  await $.turn.start({ turnId: 't2' })
+  await drain($.turn.step({ turnId: 't2', index: 0, model: 'claude-opus-5', messageCount: 1 }))
+  expect(runs.filter((r) => r.argv[1] === '--version').length).toBe(1)
+  expect(runs.filter((r) => r.argv[1] === '-p').length).toBe(2)
+})
+
+test('a palgu older than router.palgu.minVersion leaves the turn to the main model and says so', GW, async ($, on) => {
+  const logs: string[] = []
+  stubSession(on, { logs })
+  const runs: any[] = []
+  on('process.run', ($, e) => { runs.push(e); return { value: { exitCode: 0, stdout: 'palgu 0.1.40 (agent 0.1.100)\n', stderr: '' } } })
+  const seen: string[] = []
+  recordSteps(on, seen)
+
+  const { result } = await pinnedTurn($, 'palgu', 'grep the repo for TODO comments and list the files')
+  expect(seen).toEqual(['claude-opus-5'])
+  expect(result.answer).toBe('main answer')
+  expect(runs.filter((r) => r.argv[1] === '-p').length).toBe(0)
+  expect(logs.join('\n')).toContain('/palgu login')
+})
+
+test('a missing palgu binary leaves the turn to the main model', GW, async ($, on) => {
+  const logs: string[] = []
+  stubSession(on, { logs })
+  on('process.run', () => ({ deny: 'failed to start: ENOENT: no such file or directory' }))
+  const seen: string[] = []
+  recordSteps(on, seen)
+
+  const { result } = await pinnedTurn($, 'palgu', 'grep the repo for TODO comments and list the files')
+  expect(seen).toEqual(['claude-opus-5'])
+  expect(result.answer).toBe('main answer')
+})
+
+test('palgu without a Palgu gateway key is not ready: the main model answers', async ($, on) => {
+  stubSession(on)
+  const runs: any[] = []
+  fakePalgu(on, runs)
+  const seen: string[] = []
+  recordSteps(on, seen)
+
+  const { result } = await pinnedTurn($, 'palgu', 'grep the repo for TODO comments and list the files')
+  expect(seen).toEqual(['claude-opus-5'])
+  expect(result.answer).toBe('main answer')
+  expect(runs.filter((r) => r.argv[1] === '-p').length).toBe(0)
+})
+
+test('a failed or HANDBACK palgu answer is discarded and the main model answers', GW, async ($, on) => {
+  stubSession(on)
+  const runs: any[] = []
+  fakePalgu(on, runs, 'HANDBACK\nneeds the session')
+  const seen: string[] = []
+  recordSteps(on, seen)
+
+  const { result, done } = await pinnedTurn($, 'palgu', 'grep the repo for TODO comments and list the files')
+  expect(seen).toEqual(['claude-opus-5'])
+  expect(result.answer).toBe('main answer')
+  expect(done.text).toContain('handback')
+})
+
+test('a critical turn never goes to palgu from config, only from a pin', GW, async ($, on) => {
+  stubSession(on, { score: '9 code', config: '{"router":{"routes":{"coding":"palgu","critical":"palgu"}}}' })
+  const runs: any[] = []
+  fakePalgu(on, runs)
+  const seen: string[] = []
+  recordSteps(on, seen)
+
+  await routedTurn($, 'redesign the billing ledger and migrate the production data')
+  expect(seen).toEqual(['claude-opus-5'])
+  expect(runs.filter((r) => r.argv[1] === '-p').length).toBe(0)
+})
+
+test('/route palgu/flow starts palgu flow run in the background, answers with its id at once, and reports the end', GW, async ($, on) => {
+  const clock = mock.clock(on) // the turn races the Flow's start against $.clock.sleep(router.palgu.startWaitMs)
+  stubSession(on)
+  const runs: any[] = [], spawns: any[] = [], toasts: string[] = []
+  fakePalgu(on, runs)
+  on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } })
+  let release = () => {}
+  const finished = new Promise<void>((r) => { release = r })
+  on('process.spawn', async function* ($, e) {
+    spawns.push(e)
+    yield { stream: 'stdout', text: JSON.stringify({ type: 'flow_started', flow_run_id: 'f-20261217-a1b2c3', pack: 'builtin@1', profile: 'standard' }) + '\n' }
+    await finished
+    yield { stream: 'stdout', text: JSON.stringify({ type: 'flow_done', ok: true, pr_url: 'https://github.com/o/r/pull/7' }) + '\n' }
+    return { value: { code: 0, signal: null } }
+  })
+  const seen: string[] = []
+  recordSteps(on, seen)
+
+  const { result, done } = await pinnedTurn($, 'palgu/flow', 'add a --json flag to the export command with tests')
+  expect(seen).toEqual([])
+  expect(result.answer).toContain('Started Palgu Flow f-20261217-a1b2c3')
+  expect(spawns[0].argv.slice(0, 3)).toEqual(['palgu', 'flow', 'run'])
+  expect(spawns[0].argv).toContain('--json')
+  expect(spawns[0].argv.join(' ')).toContain('add a --json flag to the export command')
+  expect(spawns[0].argv.join(' ')).not.toContain('test-key')
+  expect(spawns[0].env.SROOTER_API_KEY).toBe('test-key')
+  expect(done.text).toContain('route: palgu/flow')
+  expect(toasts.length).toBe(0)
+
+  release()
+  for (let i = 0; i < 50 && !toasts.length; i += 1) await clock.settle()
+  const status = runs.find((r) => r.argv[1] === 'flow')
+  expect(status.argv).toEqual(['palgu', 'flow', 'status', 'f-20261217-a1b2c3', '--json'])
+  expect(status.init.env.SROOTER_API_KEY).toBe('test-key')
+  expect(toasts[0]).toContain('Palgu Flow f-20261217-a1b2c3 done')
+  expect(toasts[0]).toContain('https://github.com/o/r/pull/7')
+})
+
+test('a Flow that exits before naming its id fails the turn: the main model answers', GW, async ($, on) => {
+  mock.clock(on) // the turn races the Flow's start against $.clock.sleep(router.palgu.startWaitMs)
+  stubSession(on)
+  fakePalgu(on, [])
+  on('process.spawn', async function* ($, e) {
+    yield { stream: 'stderr', text: '✗ flow needs a git repository (run it inside one)\n' }
+    return { value: { code: 2, signal: null } }
+  })
+  const seen: string[] = []
+  recordSteps(on, seen)
+
+  const { result } = await pinnedTurn($, 'palgu/flow', 'add a --json flag to the export command with tests')
+  expect(seen).toEqual(['claude-opus-5'])
+  expect(result.answer).toBe('main answer')
+})
+
+// CodeRabbit on #53: Flows that never print an id, late exits, router.summary off, overlapping Flows.
+function holdFlow(on, gate: { release: (lines?: string[]) => void }, opts: { id?: string; code?: number } = {}) {
+  on('process.spawn', async function* ($, e) {
+    const lines = await new Promise<string[]>((r) => { gate.release = (l = []) => r(l) })
+    for (const l of lines) yield { stream: 'stdout', text: l + '\n' }
+    return { value: { code: opts.code ?? 1, signal: null } }
+  })
+}
+
+async function flowLaunch($, clock, turnId: string) {
+  await $.prompt.submit({ text: 'add a --json flag to the export command with tests' })
+  await $.turn.start({ turnId })
+  const pending = drain($.turn.step({ turnId, index: 0, model: 'claude-opus-5', messageCount: 1 }))
+  await clock.advance(20000)
+  const result = await pending
+  const done = await $.turn.complete({ turnId, answer: result.answer, durationMs: 10, isAborted: false, usage: null })
+  return { result, done }
+}
+
+test('two Flows that print no id in time are both acknowledged and both run, never discarded as a repeat', GW, async ($, on) => {
+  const clock = mock.clock(on)
+  stubSession(on)
+  fakePalgu(on, [])
+  const gate = { release: (l?: string[]) => {} }
+  holdFlow(on, gate)
+  const seen: string[] = []
+  recordSteps(on, seen)
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.command.run({ command: 'route', args: 'palgu/flow' })
+  const a = await flowLaunch($, clock, 't1')
+  const b = await flowLaunch($, clock, 't2')
+  expect(seen).toEqual([])
+  expect(a.result.answer).toContain('Started a Palgu Flow')
+  expect(b.result.answer).toContain('Started a Palgu Flow')
+  expect(a.result.answer).not.toBe(b.result.answer)
+})
+
+test('a Flow that exits late without an id is still reported, without a status call', GW, async ($, on) => {
+  const clock = mock.clock(on)
+  stubSession(on)
+  const runs: any[] = [], toasts: string[] = []
+  fakePalgu(on, runs)
+  on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } })
+  const gate = { release: (l?: string[]) => {} }
+  holdFlow(on, gate, { code: 1 })
+  recordSteps(on, [])
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.command.run({ command: 'route', args: 'palgu/flow' })
+  await flowLaunch($, clock, 't1')
+  gate.release([])
+  for (let i = 0; i < 50 && !toasts.length; i += 1) await clock.settle()
+  expect(toasts[0]).toContain('Palgu Flow (no id) failed')
+  expect(runs.filter((r) => r.argv[1] === 'flow').length).toBe(0)
+})
+
+const idLine = (id: string) => JSON.stringify({ type: 'flow_started', flow_run_id: id, pack: 'builtin@1', profile: 'standard' })
+
+test('the results of two overlapping Flows both reach the next route line', GW, async ($, on) => {
+  const clock = mock.clock(on)
+  stubSession(on)
+  const toasts: string[] = []
+  fakePalgu(on, [])
+  on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } })
+  const ids = ['f-20261217-aaaaaa', 'f-20261217-bbbbbb', 'f-20261217-dddddd'], ends: Array<() => void> = []
+  let n = 0
+  on('process.spawn', async function* ($, e) {
+    const id = ids[n++]
+    yield { stream: 'stdout', text: idLine(id) + '\n' }
+    await new Promise<void>((r) => ends.push(r))
+    return { value: { code: 0, signal: null } }
+  })
+  recordSteps(on, [])
+  await pinnedTurn($, 'palgu/flow', 'add a --json flag to the export command with tests')
+  await $.prompt.submit({ text: 'add a --csv flag to the export command with tests' })
+  await $.turn.start({ turnId: 't2' })
+  await drain($.turn.step({ turnId: 't2', index: 0, model: 'claude-opus-5', messageCount: 1 }))
+  await $.turn.complete({ turnId: 't2', answer: 'x', durationMs: 10, isAborted: false, usage: null })
+  ends.forEach((end) => end())
+  for (let i = 0; i < 50 && toasts.length < 2; i += 1) await clock.settle()
+  await $.prompt.submit({ text: 'add a --tsv flag to the export command with tests' })
+  await $.turn.start({ turnId: 't3' })
+  const r3 = await drain($.turn.step({ turnId: 't3', index: 0, model: 'claude-opus-5', messageCount: 1 }))
+  const done = await $.turn.complete({ turnId: 't3', answer: r3.answer, durationMs: 10, isAborted: false, usage: null })
+  expect(done.text).toContain('Palgu Flow f-20261217-aaaaaa done')
+  expect(done.text).toContain('Palgu Flow f-20261217-bbbbbb done')
+})
+
+test('with router.summary off a Flow result is a toast only, and never surfaces on a later turn', GW, async ($, on) => {
+  const clock = mock.clock(on)
+  const files = { '/home/me/.claude/model-config.json': '{"router":{"summary":false}}' }
+  stubSession(on, { files })
+  const toasts: string[] = []
+  fakePalgu(on, [])
+  on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } })
+  let end = () => {}, n = 0
+  on('process.spawn', async function* ($, e) {
+    const first = n++ === 0
+    yield { stream: 'stdout', text: idLine(first ? 'f-20261217-cccccc' : 'f-20261217-' + String(n).padStart(6, '0')) + '\n' }
+    await new Promise<void>((r) => { if (first) end = r })
+    return { value: { code: 0, signal: null } }
+  })
+  recordSteps(on, [])
+  await pinnedTurn($, 'palgu/flow', 'add a --json flag to the export command with tests')
+  end()
+  for (let i = 0; i < 50 && !toasts.length; i += 1) await clock.settle()
+  expect(toasts[0]).toContain('Palgu Flow f-20261217-cccccc done')
+  await $.prompt.submit({ text: 'add a --csv flag to the export command with tests' })
+  await $.turn.start({ turnId: 't2' })
+  const r2 = await drain($.turn.step({ turnId: 't2', index: 0, model: 'claude-opus-5', messageCount: 1 }))
+  await $.turn.complete({ turnId: 't2', answer: r2.answer, durationMs: 10, isAborted: false, usage: null })
+  // summary back on (an edit applies at the next prompt): the old result must not appear on this unrelated turn
+  files['/home/me/.claude/model-config.json'] = '{}'
+  await $.prompt.submit({ text: 'add a --tsv flag to the export command with tests' })
+  await $.turn.start({ turnId: 't3' })
+  const r3 = await drain($.turn.step({ turnId: 't3', index: 0, model: 'claude-opus-5', messageCount: 1 }))
+  const done = await $.turn.complete({ turnId: 't3', answer: r3.answer, durationMs: 10, isAborted: false, usage: null })
+  expect(done.text).not.toContain('f-20261217-cccccc')
+})

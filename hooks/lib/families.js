@@ -10,7 +10,7 @@ export function splitRoute(value) {
   const v = value || ''
   const slash = v.indexOf('/')
   if (slash >= 0) return { family: v.slice(0, slash), member: v.slice(slash + 1) }
-  return v === 'claude' || v === 'codex' ? { family: v, member: '' } : { family: '', member: v }
+  return v === 'claude' || v === 'codex' || v === 'palgu' ? { family: v, member: '' } : { family: '', member: v }
 }
 
 // A gateway id with a slash in it, such as an OpenRouter slug, is the member a family lists it as,
@@ -54,6 +54,7 @@ function target(runner, id, parts) {
 
 function familyTarget(parts, id, sessionModel) {
   if (parts.family === 'codex') return target('codex', id, parts)
+  if (parts.family === 'palgu') return parts.member ? { ...target('palgu-flow', '', parts), model: 'palgu/flow' } : { ...target('palgu', '', parts), model: 'palgu' }
   if (parts.family !== 'claude') return target('gateway', id, parts)
   return target(sameModel(id, sessionModel) ? 'main' : 'subscription', id, parts)
 }
@@ -71,10 +72,11 @@ export function targetFor(value, decision, families, sessionModel) {
 }
 
 // The route a decision takes. A Claude-family tier is mandatory Claude: no kind overrides it.
-export function routeValue(decision, routes) {
+export function routeValue(decision, routes, families) {
   const byTier = LABELS.includes(decision.label) ? routes[decision.label] : undefined
   if (!byTier || splitRoute(byTier).family === 'claude') return byTier || 'claude'
-  return (routes.kinds || {})[decision.kind] || byTier
+  const chosen = (routes.kinds || {})[decision.kind] || byTier
+  return decision.label === 'critical' && partsOf(chosen, families || {}).family === 'palgu' ? 'claude' : chosen
 }
 
 function memberList(family) {
@@ -88,7 +90,7 @@ export function checkRoute(value, families) {
   if (!family) return ''
   const fam = families[family]
   if (!fam) return 'unknown family ' + family + '; families: ' + Object.keys(families).join(', ')
-  if (!member || member === 'auto' || family === 'codex') return ''
+  if (!member || (member === 'auto' && family !== 'palgu') || family === 'codex') return ''
   const known = Object.keys(fam.members).includes(member) || Object.values(fam.members).includes(member)
   return known ? '' : family + ' has no member ' + member + '; members: ' + memberList(fam)
 }
