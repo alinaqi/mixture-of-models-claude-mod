@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **`mom` is now one CLI for all your coding agents.** Run `mom` (or `mom route`) to open a single session that routes each turn by its kind: critical work to your own Claude Code (on your Claude login, with your skills, plugins and slash commands), coding to Codex, and the rest to Palgu, which reaches DeepSeek, MiniMax, GLM and other models through its gateway. Context carries across switches; `/route why` explains a choice and `/route once <runner>` pins one turn. It needs the Palgu CLI with agent 0.1.132 or newer (`palgu update`). `mom help` lists the other commands.
+
 ## [0.37.1] - 2026-12-17
 
 ### Fixed

@@ -262,6 +262,18 @@ It is an estimate, and it says so. Claude prices are the API list prices (Opus 5
 
 The band's buttons have digit hotkeys: with an empty prompt, type `3` and pause to pin Kimi, `1` to go back to auto, `0` for help: a pane that says what the mod does, where it stands (mode, gateway, savings), what every button and command does, and how to connect Palgu, OpenRouter or LiteLLM. `/route help` opens it too. Turn the band off with `"ui": { "band": false }`.
 
+## One CLI for all your coding agents: `mom`
+
+Run `mom` instead of `claude` to work in one session that routes each turn by its kind:
+
+| Turn | Runs on |
+| :- | :- |
+| critical (security, architecture, high blast radius) | your own Claude Code, on your Claude login, with your skills, plugins and slash commands (no environment variable is changed) |
+| coding | Codex (your ChatGPT login), then Claude Code, then Palgu |
+| simple, research, review, docs | Palgu, whose gateway picks the model (DeepSeek, MiniMax, GLM and others) |
+
+Context carries across switches. `/route why` explains the last choice, `/route once <runner>` pins the next turn, and your own Claude Code slash commands go straight to Claude. `mom route --model <id> --pin` fixes the model for Palgu's turns. It is Palgu's routed session (`palgu --runner route`, agent 0.1.132 or newer): install the Palgu CLI from [palgu.ai](https://www.palgu.ai) and run `palgu login`.
+
 ## Other coding agents
 
 The mod runs inside Claude Code. For other agents, the `mom` CLI and a thin adapter per tool bring the same pieces: Palgu picks the model per request, Palgu memory is recalled into each prompt, and a turn that stops mid-task is continued ([ADR 0005](docs/adr/0005-other-coding-agents.md)).

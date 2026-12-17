@@ -4,9 +4,12 @@ import { runHook } from './hook.js'
 import { runMcp } from './mcp.js'
 import { heartbeat, login, logout, memory, setup, status, token } from './commands.js'
 import { palgu } from './lib/handoff.js'
+import { frontDoor } from './lib/front_door.js'
 
 const HELP = `mom — Mixture of Models for Codex, Cursor, OpenCode and other coding agents
 
+  mom                       one session that routes each turn to Claude Code, Codex, Kimi or Palgu
+  mom route [palgu flags]   the same, passing flags to palgu (e.g. --model <id> --pin)
   mom login                 sign in to Palgu (device code in the browser)
   mom logout                forget the key
   mom status                who is signed in, heartbeat, Palgu memory here
@@ -36,7 +39,8 @@ async function main(argv) {
   const [name, ...rest] = argv
   if (name === 'hook') return runHook(rest[0], rest[1])
   if (name === 'mcp') return runMcp(rest[0])
-  if (!name || name === 'help' || name === '--help') return process.stdout.write(HELP)
+  if (!name || name === 'route') { process.exitCode = frontDoor(rest); return }
+  if (name === 'help' || name === '--help') return process.stdout.write(HELP)
   if (!COMMANDS[name]) {
     process.stdout.write(HELP)
     process.exitCode = 2
