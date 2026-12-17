@@ -269,10 +269,10 @@ Run `mom` instead of `claude` to work in one session that routes each turn by it
 | Turn | Runs on |
 | :- | :- |
 | critical (security, architecture, high blast radius) | your own Claude Code, on your Claude login, with your skills, plugins and slash commands (no environment variable is changed) |
-| coding | Codex (your ChatGPT login), then Claude Code, then Palgu |
+| coding | Palgu first, then Codex (your ChatGPT login), Kimi, then Claude Code |
 | simple, research, review, docs | Palgu, whose gateway picks the model (DeepSeek, MiniMax, GLM and others) |
 
-Context carries across switches. `/route why` explains the last choice, `/route once <runner>` pins the next turn, and your own Claude Code slash commands go straight to Claude. `mom route --model <id> --pin` fixes the model for Palgu's turns. It is Palgu's routed session (`palgu --runner route`, agent 0.1.132 or newer): install the Palgu CLI from [palgu.ai](https://www.palgu.ai) and run `palgu login`.
+Switch any time with `/runner claude|codex|kimi|palgu` (`/runner route` goes back to routing). The conversation follows you: a switch hands the next agent a handoff with a summary of the session, the recent turns word for word and the files changed, all redacted; `/handoff` shows exactly what will be sent and `/handoff full|brief|off` chooses. `/route why` explains the last choice, `/route once <runner>` pins the next turn, and your own Claude Code slash commands go straight to Claude. Reorder any kind in `~/.srooter/settings.json` (`route`). `mom route --model <id> --pin` fixes the model for Palgu's turns. It is Palgu's routed session (`palgu --runner route`, agent 0.1.133 or newer): install the Palgu CLI from [palgu.ai](https://www.palgu.ai) and run `palgu login`.
 
 ## Other coding agents
 
