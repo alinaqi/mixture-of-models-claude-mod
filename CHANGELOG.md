@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- GPT routes no longer fail with a 403 and hand the turn back to Claude when Palgu moves to a newer GPT version. The `gpt` family now pins the stable names `gpt-6-sol` and `gpt-6-astra`, which Palgu points at the newest version itself (on 2026-12-17 `gpt-6.2-sol` was retired and `gpt-6-astra` served `gpt-6.3-astra`). A saved route or pin that names `gpt-6.2-sol`, `gpt-6.2-astra` or `gpt-6.3-astra` is sent under its stable name.
+
 ## [0.37.0] - 2026-12-17
 
 ### Added
