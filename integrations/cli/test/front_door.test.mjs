@@ -23,7 +23,7 @@ function mom(args, bin) {
 }
 
 test('mom with no command opens the routed Palgu session and passes its exit code through', () => {
-  const r = mom([], fakePalgu('0.1.132'))
+  const r = mom([], fakePalgu('0.1.133'))
   assert.match(r.stdout, /ARGS:--runner route$/m)
   assert.equal(r.status, 7)
 })
@@ -33,10 +33,10 @@ test('mom route passes extra Palgu flags along', () => {
   assert.match(r.stdout, /ARGS:--runner route --model deepseek-v4-pro --pin$/m)
 })
 
-test('an agent older than 0.1.132 is not launched: mom says to update', () => {
-  const r = mom([], fakePalgu('0.1.131'))
+test('an agent older than 0.1.133 (the full handoff) is not launched: mom says to update', () => {
+  const r = mom([], fakePalgu('0.1.132'))
   assert.doesNotMatch(r.stdout, /ARGS:/)
-  assert.match(r.stderr, /0\.1\.132/)
+  assert.match(r.stderr, /0\.1\.133/)
   assert.equal(r.status, 1)
 })
 

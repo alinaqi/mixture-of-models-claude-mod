@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process'
 import { versionAtLeast } from '../../../hooks/lib/palgu-child.js'
 
-export const MIN_AGENT = '0.1.132'
+export const MIN_AGENT = '0.1.133'
 const INSTALL = 'mom: the routed session needs the Palgu CLI. Install it from https://www.palgu.ai, then run palgu login.\n'
 const UPDATE = (v) => `mom: the routed session needs Palgu's agent ${MIN_AGENT} or newer (this one is ${v || 'unknown'}). Run: palgu update\n`
 
