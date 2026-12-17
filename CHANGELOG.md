@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-17
+
 ### Added
 - `palgu` and `palgu/flow` routes hand a turn to the Palgu CLI, Palgu's own coding agent ([ADR 0006](docs/adr/0006-palgu-cli-child.md)). `/route palgu` answers each turn with `palgu -p`, vetted and tagged like the Codex and Claude children. `/route palgu/flow` starts the work as a Palgu Flow in the background and answers at once with the Flow's id; when the Flow ends, a toast says whether it finished (with its PR), failed or paused, and how to resume it. Both are off by default and can also be named for the coding tier in `router.routes`, never for critical turns unless you pin them. They use the mod's Palgu sign-in, passed to the child in its environment only, and need `palgu` 0.1.57 or newer (`router.palgu.minVersion`); without it the main model answers.
 
