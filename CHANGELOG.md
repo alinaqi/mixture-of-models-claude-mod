@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.37.3] - 2026-12-17
+
 ### Changed
 - `mom` now needs Palgu's agent 0.1.133, so every session hands the whole conversation to the next agent when you switch (`/runner`, `/route once`): a summary, the recent turns and the files changed, redacted; `/runner handoff` shows what is sent. Coding turns go to Palgu first, then Codex, Kimi and Claude Code.
 
