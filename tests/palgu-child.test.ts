@@ -162,3 +162,27 @@ test('flowResultText says how a Flow ended and what to do next', async () => {
   expect(flowResultText('f-1', { status: 'paused', stage: 'checkpoint_plan' })).toBe('Palgu Flow f-1 paused at checkpoint_plan · palgu flow resume f-1')
   expect(flowResultText('f-1', { status: 'stopped' })).toBe('Palgu Flow f-1 stopped · palgu flow resume f-1')
 })
+
+// CodeRabbit on #53: a member alias of the palgu family must not slip past the critical guard.
+test('a critical turn never resolves to a palgu member alias either', async () => {
+  const families = { ...FAM, palgu: { members: { flow: 'custom/flow' }, auto: {} } }
+  const routes = { simple: 'glm-5.3', coding: 'custom/flow', critical: 'custom/flow', kinds: {} }
+  expect(targetFor('custom/flow', { label: 'coding' }, families, 'claude-opus-5').runner).toBe('palgu-flow')
+  expect(routeValue({ label: 'critical', kind: 'code' }, routes, families)).toBe('claude')
+  expect(routeValue({ label: 'coding', kind: 'code' }, routes, families)).toBe('custom/flow')
+  expect(routeValue({ label: 'critical', kind: 'code' }, { ...routes, critical: 'palgu/flow' }, families)).toBe('claude')
+})
+
+test('a Flow started without an id is acknowledged distinctly per launch, so vetting never discards it as a repeat', async () => {
+  const first = flowStartedText('', 'launch 1 at 04:21:07')
+  const second = flowStartedText('', 'launch 2 at 04:21:09')
+  expect(first).not.toBe(second)
+  expect(first).toContain('launch 1 at 04:21:07')
+  const seen = new Map([[first, {}]])
+  expect(vetAnswer({ answer: second, turns: undefined }, seen).ok).toBe(true)
+})
+
+test('flowResultText reports a Flow that ended without an id', async () => {
+  expect(flowResultText('', { status: 'failed' })).toBe('Palgu Flow (no id) failed: no reason given · palgu flow status lists it')
+  expect(flowResultText('', { status: 'done' })).toBe('Palgu Flow (no id) done')
+})

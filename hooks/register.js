@@ -48,8 +48,9 @@ let memoryProject = '', recalled = '', projectRead = null
 // A newer release: { latest, installed } once the session-start check or /route update saw one.
 let update = {}
 // The Palgu CLI's version once probed this session ('' unknown or missing), and whether it was
-// probed; flowNote: the last Palgu Flow's result line, appended once to the next turn's summary.
-let palguVersionSeen = '', palguProbed = false, flowNote = ''
+// probed; flowNotes: ended Flows waiting for the next turn's summary.
+let palguVersionSeen = '', palguProbed = false, flowLaunches = 0
+const flowNotes = []
 const PLUGIN_NAME = 'mixture-of-models'
 const FAILED = { ok: false, status: 0, text: '' }
 const PANES = { 'mom-help': 'Mixture of models · help', 'routing-stats': 'Mixture of models' }
@@ -140,7 +141,7 @@ function routeTo(value, d) {
 function setDecision(label, source, verdict) {
   decision = { label, source, ...(verdict || {}) }
   const pinned = pin.mode === 'model' && isAutoRoute(pin.model) && label !== 'main'
-  Object.assign(decision, routeTo(pinned ? pin.model : routeValue(decision, cfg.routes), decision))
+  Object.assign(decision, routeTo(pinned ? pin.model : routeValue(decision, cfg.routes, cfg.families), decision))
 }
 
 function applyPin() {
@@ -242,9 +243,13 @@ async function flowTurn($, prompt) {
   watchFlow($, run, watch).catch(() => { watch.ended = true; watch.resolve() })
   await Promise.race([watch.started, $.clock.sleep(cfg.palgu.startWaitMs)])
   const id = watch.state ? watch.state.id : ''
-  if (id) return { ok: true, answer: flowStartedText(id), denials: [], turns: undefined }
+  if (id) {
+    watch.answered = true
+    return { ok: true, answer: flowStartedText(id), denials: [], turns: undefined }
+  }
   if (watch.ended) return { ok: false, answer: '', denials: [], reason: 'palgu flow exited ' + exitStatus(watch.code) }
-  return { ok: true, answer: flowStartedText(''), denials: [], turns: undefined }
+  watch.answered = true
+  return { ok: true, answer: flowStartedText('', 'launch ' + (++flowLaunches) + ' at ' + new Date().toISOString().slice(11, 19)), denials: [], turns: undefined }
 }
 
 async function watchFlow($, run, watch) {
@@ -262,12 +267,16 @@ async function watchFlow($, run, watch) {
 
 async function flowEnded($, watch) {
   const id = watch.state ? watch.state.id : ''
-  if (!safeFlowId(id)) return
-  const cwd = await $.session.cwd()
-  const r = await $.process.run(['palgu', 'flow', 'status', id, '--json'], { cwd, env: palguEnv(key, cfg.child.baseUrl), timeoutMs: 30000 }).catch(() => null)
-  const read = r && r.exitCode === 0 ? flowStatus(r.stdout) : null, done = watch.state.done || {}
+  if (!id && !watch.answered) return
+  let read = null
+  if (safeFlowId(id)) {
+    const cwd = await $.session.cwd()
+    const r = await $.process.run(['palgu', 'flow', 'status', id, '--json'], { cwd, env: palguEnv(key, cfg.child.baseUrl), timeoutMs: 30000 }).catch(() => null)
+    read = r && r.exitCode === 0 ? flowStatus(r.stdout) : null
+  }
+  const done = watch.state ? watch.state.done || {} : {}
   const text = flowResultText(id, { status: read ? read.status : exitStatus(watch.code), stage: read ? read.stage : '', prUrl: done.prUrl, reason: done.reason })
-  flowNote = text
+  flowNotes.push(text)
   $.ui.log(text)
   $.ui.toast(text, { timeoutMs: 15000 })
 }
@@ -797,6 +806,7 @@ export function register(on, opts) {
 
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
+    const notes = e.agentId ? [] : flowNotes.splice(0)
     if (!disabled) heartbeat($, e).catch(() => undefined)
     if (disabled || e.agentId || !cfg.summary || !decision.model) return result
     const day = new Date().toISOString().slice(0, 10)
@@ -807,8 +817,7 @@ export function register(on, opts) {
     await $.store.set('log', appendLog(await $.store.get('log'), { day, model: answered, routed: decision.model, kind: decision.kind, label: decision.label, score: decision.score, source: decision.source, child: decision.child || null }, 200))
     const priced = await priceTurn($, e.usage)
     await $.store.set('savings', addTurn(await $.store.get('savings'), priced))
-    const note = flowNote; flowNote = ''
-    return { ...result, text: summaryLine(decision, e.usage) + (priced.routed ? turnNote(priced) : '') + ' · ' + statsLine(stats, day) + (note ? ' · ' + note : '') }
+    return { ...result, text: summaryLine(decision, e.usage) + (priced.routed ? turnNote(priced) : '') + ' · ' + statsLine(stats, day) + (notes.length ? ' · ' + notes.join(' · ') : '') }
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

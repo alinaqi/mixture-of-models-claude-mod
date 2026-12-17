@@ -72,11 +72,11 @@ export function targetFor(value, decision, families, sessionModel) {
 }
 
 // The route a decision takes. A Claude-family tier is mandatory Claude: no kind overrides it.
-export function routeValue(decision, routes) {
+export function routeValue(decision, routes, families) {
   const byTier = LABELS.includes(decision.label) ? routes[decision.label] : undefined
   if (!byTier || splitRoute(byTier).family === 'claude') return byTier || 'claude'
   const chosen = (routes.kinds || {})[decision.kind] || byTier
-  return decision.label === 'critical' && splitRoute(chosen).family === 'palgu' ? 'claude' : chosen
+  return decision.label === 'critical' && partsOf(chosen, families || {}).family === 'palgu' ? 'claude' : chosen
 }
 
 function memberList(family) {

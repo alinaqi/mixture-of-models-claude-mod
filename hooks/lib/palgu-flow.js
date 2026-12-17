@@ -55,17 +55,18 @@ export function exitStatus(code) {
 
 // The turn's answer once a Flow started. Plain statements only, so vet.js does not read it as
 // narration or as a request that the user act.
-export function flowStartedText(id) {
-  if (!id) return 'Started a Palgu Flow in the background; its id was not printed yet (palgu flow status lists it). It stops if this session ends or the mod reloads.'
+export function flowStartedText(id, launch) {
+  if (!id) return 'Started a Palgu Flow (' + launch + ') in the background; its id was not printed yet (palgu flow status lists it). It stops if this session ends or the mod reloads.'
   return 'Started Palgu Flow ' + id + ' in the background. Follow it with: palgu flow status ' + id +
     '. It stops if this session ends or the mod reloads; resume it with: palgu flow resume ' + id + '.'
 }
 
 // The result line once the Flow ended: the toast, the log line and the next turn's summary note.
 export function flowResultText(id, { status, prUrl, reason, stage }) {
-  const head = 'Palgu Flow ' + id
+  const head = 'Palgu Flow ' + (id || '(no id)')
+  const hint = id ? ' · palgu flow resume ' + id : ' · palgu flow status lists it'
   if (status === 'done') return head + ' done' + (prUrl ? ' · PR ' + prUrl : '')
-  if (status === 'failed') return head + ' failed: ' + (reason || 'no reason given') + ' · palgu flow resume ' + id
-  if (status === 'paused') return head + ' paused at ' + (stage || 'a checkpoint') + ' · palgu flow resume ' + id
-  return head + ' ' + (status || 'stopped') + ' · palgu flow resume ' + id
+  if (status === 'failed') return head + ' failed: ' + (reason || 'no reason given') + hint
+  if (status === 'paused') return head + ' paused at ' + (stage || 'a checkpoint') + hint
+  return head + ' ' + (status || 'stopped') + hint
 }
