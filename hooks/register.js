@@ -7,6 +7,8 @@ import { adjustThresholds, bumpFailures, isBorderline, midTaskGuard, parseRouteA
 import { allowPatterns, buildBrief, childEnv, childFlags, childHeaders, childReady, gatewayFrom, parseChildOutput, relayText, safeArgs, safeModelId, subscriptionEnv } from './lib/child.js'
 import { checkRoute, familiesText, isAutoRoute, routeValue, targetFor } from './lib/families.js'
 import { CODEX_INSTALL, codexAsk, codexBaseUrl, codexBrief, codexEnv, codexFlags, codexReady, codexRelayText, codexResumeFlags, droppedArgs, missingCodex, parseCodexOutput, refusalNote, sandboxOf } from './lib/codex.js'
+import { PALGU_INSTALL, missingPalgu, palguEnv, palguReady, palguVersion, parsePalguOutput, versionAtLeast } from './lib/palgu-child.js'
+import { exitStatus, flowFeed, flowResultText, flowStartedText, flowStatus, flowTask, safeFlowId } from './lib/palgu-flow.js'
 import { vetAnswer } from './lib/vet.js'
 import { handoffCommand, handoffText, launchScript, parseContinue } from './lib/handoff.js'
 import { appendLog, bumpStats, statsLine, summarize, usagePeriod, usageText } from './lib/stats.js'
@@ -45,6 +47,9 @@ let beats = 0, promptSeq = 0, cwd = '', sessionTag = newInstallId()
 let memoryProject = '', recalled = '', projectRead = null
 // A newer release: { latest, installed } once the session-start check or /route update saw one.
 let update = {}
+// The Palgu CLI's version once probed this session ('' unknown or missing), and whether it was
+// probed; flowNote: the last Palgu Flow's result line, appended once to the next turn's summary.
+let palguVersionSeen = '', palguProbed = false, flowNote = ''
 const PLUGIN_NAME = 'mixture-of-models'
 const FAILED = { ok: false, status: 0, text: '' }
 const PANES = { 'mom-help': 'Mixture of models · help', 'routing-stats': 'Mixture of models' }
@@ -164,7 +169,8 @@ async function decide($, text) {
 
 // The gateway child needs the gateway, Codex its own auth; the subscription child only your login.
 function runnerReady() {
-  return { gateway: ready, codex: codexOk, subscription: true }[decision.runner] || false
+  const palguOk = palguReady({ provider: cfg.provider, key, version: palguVersionSeen, minVersion: cfg.palgu.minVersion })
+  return { gateway: ready, codex: codexOk, subscription: true, palgu: palguOk, 'palgu-flow': palguOk }[decision.runner] || false
 }
 
 function shouldDelegate(e) {
@@ -208,6 +214,62 @@ async function spawnCodex($, stdin, thread) {
   if (r.missing) $.ui.log(CODEX_INSTALL)
   const out = parseCodexOutput(r.stdout, r.exitCode, r.stderr)
   return { ...out, reason: r.missing ? 'codex not installed' : out.reason }
+}
+
+async function probePalgu($) {
+  if (palguProbed) return
+  palguProbed = true
+  const r = await $.process.run(['palgu', '--version'], { timeoutMs: 15000 }).catch(() => null)
+  palguVersionSeen = r && r.exitCode === 0 ? palguVersion(r.stdout) : ''
+  if (!versionAtLeast(palguVersionSeen, cfg.palgu.minVersion)) $.ui.log(PALGU_INSTALL)
+}
+
+async function spawnPalgu($, brief) {
+  const cwd = await $.session.cwd()
+  if (!safeArgs([cwd, brief])) return { ...parsePalguOutput('', 1, ''), reason: 'argument refused' }
+  const r = await $.process.run(['palgu', '-p', brief], { cwd, env: palguEnv(key, cfg.child.baseUrl), timeoutMs: cfg.child.timeoutMs }).catch((err) => ({ exitCode: 1, stdout: '', stderr: '', missing: missingPalgu(String((err && err.message) || err)) }))
+  if (r.missing) $.ui.log(PALGU_INSTALL)
+  const out = parsePalguOutput(r.stdout, r.exitCode, r.stderr)
+  return r.missing ? { ...out, reason: 'palgu not installed' } : out
+}
+
+async function flowTurn($, prompt) {
+  const cwd = await $.session.cwd(), task = flowTask(prompt)
+  if (!safeArgs([cwd, task])) return { ok: false, answer: '', denials: [], reason: 'argument refused' }
+  const run = $.process.spawn({ argv: ['palgu', 'flow', 'run', task, '--json'], cwd, env: palguEnv(key, cfg.child.baseUrl) })
+  const watch = { state: undefined, code: null, ended: false, started: null }
+  watch.started = new Promise((resolve) => { watch.resolve = resolve })
+  watchFlow($, run, watch).catch(() => { watch.ended = true; watch.resolve() })
+  await Promise.race([watch.started, $.clock.sleep(cfg.palgu.startWaitMs)])
+  const id = watch.state ? watch.state.id : ''
+  if (id) return { ok: true, answer: flowStartedText(id), denials: [], turns: undefined }
+  if (watch.ended) return { ok: false, answer: '', denials: [], reason: 'palgu flow exited ' + exitStatus(watch.code) }
+  return { ok: true, answer: flowStartedText(''), denials: [], turns: undefined }
+}
+
+async function watchFlow($, run, watch) {
+  let step = await run.next()
+  while (!step.done) {
+    watch.state = flowFeed(watch.state, step.value)
+    if (watch.state.id) watch.resolve()
+    step = await run.next()
+  }
+  watch.code = step.value ? step.value.code : null
+  watch.ended = true
+  watch.resolve()
+  await flowEnded($, watch)
+}
+
+async function flowEnded($, watch) {
+  const id = watch.state ? watch.state.id : ''
+  if (!safeFlowId(id)) return
+  const cwd = await $.session.cwd()
+  const r = await $.process.run(['palgu', 'flow', 'status', id, '--json'], { cwd, env: palguEnv(key, cfg.child.baseUrl), timeoutMs: 30000 }).catch(() => null)
+  const read = r && r.exitCode === 0 ? flowStatus(r.stdout) : null, done = watch.state.done || {}
+  const text = flowResultText(id, { status: read ? read.status : exitStatus(watch.code), stage: read ? read.stage : '', prUrl: done.prUrl, reason: done.reason })
+  flowNote = text
+  $.ui.log(text)
+  $.ui.toast(text, { timeoutMs: 15000 })
 }
 
 function startCodex($, a) {
@@ -299,12 +361,19 @@ async function codexTurn($, brief) {
   return { ...out, answer: out.ok ? (out.answer + refusalNote(refused)).trim() : '', note }
 }
 
+async function childFor($, brief, prompt) {
+  if (decision.runner === 'codex') return { out: await codexTurn($, brief), tried: [] }
+  if (decision.runner === 'palgu') return { out: await spawnPalgu($, brief), tried: [] }
+  if (decision.runner === 'palgu-flow') return { out: await flowTurn($, prompt), tried: [] }
+  return walkChildren($, brief)
+}
+
 // The child's stdin: the prompt and the last few messages of this session (buildBrief). That
 // is what leaves the machine, to the routed model's gateway, and only on a routed turn.
 async function runChild($, prompt) {
   const started = Date.now()
   const brief = withRecall(buildBrief(await $.session.messages(), prompt, cfg.child.contextMessages), recalled)
-  const { out, tried, requested } = decision.runner === 'codex' ? { out: await codexTurn($, brief), tried: [] } : await walkChildren($, brief)
+  const { out, tried, requested } = await childFor($, brief, prompt)
   // A handback, a request that the user act, an unverified claim, narration or a repeat is discarded.
   const vet = out.ok ? vetAnswer(out, answered) : { ok: false, reason: out.reason || '' }
   const walk = tried.length || requested ? { tried, servedBy: out.ok ? decision.model : '', requested } : {}
@@ -680,7 +749,7 @@ export function register(on, opts) {
     update = {}
     checkForUpdate($).catch(() => undefined)
     // A failed registration resolves to false (no closure over $), and the log call stays plain.
-    const routeOk = await $.command.register({ name: 'route', description: 'Show or pin the model route, or see which models you used: /route [status|stats|usage|models|auto|off|reset|simple|coding|critical|<model>|<family>/<member>|<family>/auto|codex]', argumentHint: '[status|stats|usage|models|auto|off|reset|label|model|family/member]', immediate: true }).then(registered, refused)
+    const routeOk = await $.command.register({ name: 'route', description: 'Show or pin the model route, or see which models you used: /route [status|stats|usage|models|auto|off|reset|simple|coding|critical|<model>|<family>/<member>|<family>/auto|codex|palgu|palgu/flow]', argumentHint: '[status|stats|usage|models|auto|off|reset|label|model|family/member]', immediate: true }).then(registered, refused)
     if (!routeOk) $.ui.log('/route is taken by another plugin')
     const palguOk = await $.command.register({ name: 'palgu', description: 'Sign up or sign in to Palgu and route to its models, or continue this session in Palgu: /palgu [login|status|upgrade|continue]', argumentHint: '[login|status|upgrade|continue [--open]]', immediate: true }).then(registered, refused)
     if (!palguOk) $.ui.log('/palgu is taken by another plugin')
@@ -700,6 +769,7 @@ export function register(on, opts) {
     lastPrompt = e.text
     // Palgu memory goes to whichever model answers: beside the prompt for the main session, in the brief for a child.
     const [, block] = await Promise.all([decide($, e.text), e.command || e.isMeta ? '' : recall($, e.text).catch(() => '')])
+    if (decision.runner === 'palgu' || decision.runner === 'palgu-flow') await probePalgu($)
     recalled = block
     return next(block ? { ...e, context: [...(e.context || []), block] } : e)
   }).catch(async ($, e, next) => next(e))
@@ -737,7 +807,8 @@ export function register(on, opts) {
     await $.store.set('log', appendLog(await $.store.get('log'), { day, model: answered, routed: decision.model, kind: decision.kind, label: decision.label, score: decision.score, source: decision.source, child: decision.child || null }, 200))
     const priced = await priceTurn($, e.usage)
     await $.store.set('savings', addTurn(await $.store.get('savings'), priced))
-    return { ...result, text: summaryLine(decision, e.usage) + (priced.routed ? turnNote(priced) : '') + ' · ' + statsLine(stats, day) }
+    const note = flowNote; flowNote = ''
+    return { ...result, text: summaryLine(decision, e.usage) + (priced.routed ? turnNote(priced) : '') + ' · ' + statsLine(stats, day) + (note ? ' · ' + note : '') }
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

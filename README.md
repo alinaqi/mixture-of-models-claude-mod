@@ -147,6 +147,7 @@ Any route, kind route or pin may be `<family>/<member>` or `<family>/auto` inste
 | `glm`, `deepseek`, `gemini`, `minimax` | from the gateway catalogue: `glm/5.3` = `glm-5.3`, `deepseek/v4-pro` = `deepseek-v4-pro`, `gemini/3.8-flash`, `minimax/m3` = `minimax-m3`, `minimax/m2.5` | the first member | the gateway child |
 | `gpt` | `sol` = `gpt-6.2-sol`, `luna` = `gpt-6-luna`, `astra` = `gpt-6.2-astra` | simple → `luna`, coding → `sol`, critical → `astra` | the gateway child |
 | `codex` | none by default: `codex/<any model id>` passes the id to Codex | none by default: Codex's own default model | a `codex exec` child, see [Codex](#codex-as-a-child) |
+| `palgu` | `flow`: `palgu/flow` | none: `palgu` is a quick turn, `palgu/flow` a background Flow | the Palgu CLI, see [Palgu](#palgu-as-a-child); never by default |
 
 `auto` uses the same classifier, thresholds, borderline second sample and failure memory as the tiers, then looks up the tier in the family's `auto` map. It never leaves the family. A Claude-family tier (`"critical": "claude/opus"`) is mandatory Claude just like `"claude"`: `routes.kinds` does not override it. Override members or the tier map per family in `router.families`; a pinned `/route claude/auto` still classifies each prompt and picks the member from the score.
 
@@ -181,6 +182,22 @@ with the same brief on stdin, the same `child.timeoutMs`, the same vetting, fail
 - Because the refusal report comes from Codex's own answer, a model that ignores the instruction can still leave a refusal unnamed. The route line always shows the sandbox the turn ran in (`sandbox read-only`, or `sandbox workspace-write (approved)`), so a turn that could not write is visible as such.
 
 If `codex` is not on `PATH` the mod says `codex is not installed: npm install -g @openai/codex (or brew install --cask codex) …`, the route line says `child answer discarded (codex not installed)`, and the main model answers.
+
+### Palgu as a child
+
+`palgu` and `palgu/flow` routes hand the turn to the **Palgu CLI** (`palgu`, Palgu's own coding agent), the way a `codex` route hands it to `codex exec`. Both are off by default: no built-in route or strategy uses them. Pin one with `/route palgu` or `/route palgu/flow`, or name one for the coding tier in `router.routes` (`"coding": "palgu"`, or a kind in `routes.kinds`). A `palgu` route on the critical tier is ignored and the turn stays on Claude; only a pin sends a critical turn to Palgu.
+
+| Route | Runs | The turn |
+| :- | :- | :- |
+| `palgu` | `palgu -p "<brief>"` in the session's folder | waits for Palgu's final answer (stdout), at most `child.timeoutMs`, then vets it and tags it `⇢ palgu · Palgu child` |
+| `palgu/flow` | `palgu flow run "<your prompt>" --json` in the background | answers at once: *Started Palgu Flow f-20261217-a1b2c3 in the background …*, as soon as the Flow names its id (at most `router.palgu.startWaitMs`, 20 s). When the Flow ends, the mod reads `palgu flow status <id> --json` and shows a toast (*Palgu Flow f-… done · PR https://…*, or failed, or paused at a stage, with `palgu flow resume <id>`), and the next turn's route line repeats it once |
+
+- **Sign-in.** It uses the mod's own Palgu sign-in (`/palgu login`, or a Palgu `gateway_key`). The key goes only into the child's environment as `SROOTER_API_KEY`, with `SROOTER_URL` and `SROOTER_GATEWAY_URL` set to the gateway origin (`https://api.palgu.ai`); never on the command line, never printed. The brief is on `palgu -p`'s command line (the CLI takes no task on stdin).
+- **Availability.** The route is ready when the gateway is Palgu, a key is set, and `palgu --version` (probed once per session, the first time a route names `palgu`) is at least `router.palgu.minVersion` (`0.1.57`). Otherwise the session log says how to install or update it and the main model answers the turn, as for a Codex route without Codex.
+- **Failures.** The same as the other children: a non-zero exit, an empty answer, `HANDBACK`, an answer that asks you to act, gives up, narrates or repeats is discarded and the main model answers; failures count in the failure memory. The mod does not walk equivalent models for Palgu, which routes and falls back per step itself. A Flow that stops before naming its id (outside a git repository, not signed in, refused) fails the turn the same way.
+- **What it may do.** The mod passes no `--access full`, `--dangerously-allow-all` or `--autopilot`: Palgu's own permission and safety policy decides what its agent runs. A Flow runs unattended only where your organisation allows it, and otherwise pauses at its checkpoints (the toast says where).
+- **A Flow lives with the session.** It runs as a child of the mod: ending the session or reloading the mod stops it. Its run folder (`.srooter/flows/<id>/`) keeps its state, and `palgu flow resume <id>` continues it.
+- Palgu bills these turns to your organisation's Palgu budget; the route line shows the runner, and the savings estimate does not price them. See [ADR 0006](docs/adr/0006-palgu-cli-child.md).
 
 **Borderline scores get a second opinion.** A score on the coding cut-off or one above it is sampled a second time and the higher wins, so a 7-or-8 debugging task doesn't flip tiers on classifier noise.
 
@@ -384,6 +401,7 @@ A virtual key reaches only the models it is allowed; a 401 or an unknown model m
 - To Palgu: on `/palgu login` the client id `mixture-of-models`, the device name `Claude Code on <HOSTNAME>`, the mod's version, a random install id and the device code; on `/palgu status` the gateway key as a Bearer header; for a price quote the model id, four token counts and the key. No prompt or answer text.
 - To Palgu, the heartbeat: when the main session finishes an answer and your gateway is Palgu (and `router.heartbeat` is not `local` or `off`), the last 600 characters of that answer, a session id (the install id and the prompt's number) and the key as `x-api-key`. Palgu says whether the turn stopped mid-task. Nothing else from the conversation.
 - To Palgu, through the `palgu` CLI and only after you run `/palgu memory on`: the project's source files, for Palgu memory (see Programs). `palgu` uses its own sign-in.
+- To Palgu, through the `palgu` CLI, only for `palgu` and `palgu/flow` routes you pinned or configured: the same brief as any child (`palgu -p`), or your prompt (`palgu flow run`), then what Palgu's own agent loop sends while it works. These runs use the mod's Palgu key, passed in the child's environment only.
 - To Palgu, Palgu memory recall, only in a project folder where you ran `/palgu memory on` and while the mod is signed in to Palgu: each prompt of yours of four words or more (on one line, at most 300 characters; not slash commands), the project's Palgu name and the key as a Bearer header, to `/v1/cortex/search`. What comes back (at most 8 one-line pointers: recorded intent and ADRs, docs, code symbols with their files; at most 2,000 characters) is added beside your prompt for the main session and to the brief of a routed child (Claude, a Palgu model or Codex), so every model that answers sees the same memory. A search that fails or takes over 3 s adds nothing and never holds up the prompt.
 - To a Palgu or generic gateway, the child's identifying headers: `x-srooter-client` (mod name and version), `x-srooter-project` (the session folder's name, slugged) and, on Palgu, `x-srooter-pin` (the routed model id). See [Headers the child sends](#headers-the-child-sends). A child with a routed model also sends `x-palgu-fallback: auto`.
 - No other data is sent. No telemetry. No analytics.
@@ -394,6 +412,7 @@ Each `$.process.run` call has its program and fixed flags written as literal tex
 
 - `claude -p --model <model> --output-format stream-json --verbose --max-turns <n> --add-dir <cwd> <child.args> --disallowedTools <deny rules>` — Claude Code itself, headless, to run a routed turn on the gateway or on your Claude login (`claude/<member>` routes). Dynamic arguments: the model id (from your routes or pin; refused unless it is one plain id of letters, digits and `. _ : / @ [ ] -`, not starting with `-`, at most 200 characters), the turn limit and `child.args`/`router.child.deny` from your `model-config.json`, and the session's working directory; each is refused if it is not a plain string or holds a NUL. After you approve commands the child was refused, the same call adds `--resume <its session id> --allowedTools <the patterns you approved>`.
 - `codex exec --json … -`, and `codex exec -C <cwd> resume --json … <thread id> -` after you approve refused commands — the Codex CLI, for `codex` routes only, with the same checks (the thread id as a plain id).
+- `palgu --version` (once per session, the first time a route names `palgu`), `palgu -p <brief>` for a `palgu` route, `palgu flow run <your prompt> --json` (started with `$.process.spawn`, in the background) for a `palgu/flow` route, and `palgu flow status <flow id> --json` when that Flow ends — the Palgu CLI, only for routes you pinned or configured. The brief and prompt pass the same checks as the other children's arguments; the Flow id comes from the Flow's own output and is used only if it is exactly `f-YYYYMMDD-xxxxxx`. The key goes in the environment (`SROOTER_API_KEY`), never on argv.
 - `claude plugin configure mixture-of-models@mixture-of-models-claude-mod --values-stdin` — once after `/palgu login`, to save the key Palgu minted in Claude Code's secure storage. Every argument is fixed text; the key goes on stdin only, and only after it is checked to be one plain token (`A-Z a-z 0-9 . _ -`, 8 to 512 characters).
 - `claude plugin marketplace update mixture-of-models-claude-mod`, then `claude plugin update mixture-of-models@mixture-of-models-claude-mod` — on `/route update`, only when GitHub lists a newer version. Every argument is fixed text.
 - `palgu memory index .` (in the session folder, in the background, at most every 10 minutes per project) and `palgu memory status . --json` — the Palgu CLI, only in a project folder where you ran `/palgu memory on` and while the mod is signed in to Palgu. Every argument is fixed text. `palgu` signs in with its own key (`palgu login`); the mod passes it no key, environment or stdin. Indexing uploads the project's source files to Palgu, which is why it is off until you turn it on.
@@ -477,7 +496,7 @@ The mod contacts no other host. The gateway is whatever you configure; nothing i
 
 ### Programs this plugin runs
 
-**Which programs:** three, `palgu` (the Palgu CLI, only after `/palgu memory on`: `palgu memory index .` and `palgu memory status . --json`, both fixed text), `claude` (Claude Code itself in headless mode, and once after `/palgu login` as `claude plugin configure mixture-of-models@mixture-of-models-claude-mod --values-stdin`, with the gateway URL and key on stdin, to save them; and on `/route update`, when a newer version is published, `claude plugin marketplace update mixture-of-models-claude-mod` then `claude plugin update mixture-of-models@mixture-of-models-claude-mod`) and `codex` (the Codex CLI, `codex exec`, only for `codex` routes). The plugin runs no shell, no script bundled in the plugin folder, no package launcher, and no other executable.
+**Which programs:** three, `palgu` (the Palgu CLI, only after `/palgu memory on`: `palgu memory index .` and `palgu memory status . --json`, both fixed text; and for `palgu` and `palgu/flow` routes, see [Palgu as a child](#palgu-as-a-child)), `claude` (Claude Code itself in headless mode, and once after `/palgu login` as `claude plugin configure mixture-of-models@mixture-of-models-claude-mod --values-stdin`, with the gateway URL and key on stdin, to save them; and on `/route update`, when a newer version is published, `claude plugin marketplace update mixture-of-models-claude-mod` then `claude plugin update mixture-of-models@mixture-of-models-claude-mod`) and `codex` (the Codex CLI, `codex exec`, only for `codex` routes). The plugin runs no shell, no script bundled in the plugin folder, no package launcher, and no other executable.
 
 **Why:** a mod can rename the model on a request but cannot change the endpoint or credentials of the session it runs in. The only way to run a turn on a different endpoint with Claude Code's own tools, while leaving the main session's endpoint and credentials untouched, is a second Claude Code process whose environment points at the gateway. The child exists for that reason alone, and only for turns the score routes away from the main session. The same reasoning covers a different Claude model (the main session is never renamed, so another member runs in its own process) and Codex (a different agent CLI, which only runs as its own process).
 
@@ -557,6 +576,7 @@ The mod reads Maggy's single source of truth, `~/.claude/model-config.json`, and
                   "auto":    { "simple": "highspeed", "coding": "pro", "critical": "pro" } }
     },
     "codex":   { "auth": "palgu", "baseUrl": "", "sandbox": "read-only", "allowOutsideGit": false, "args": [] },
+    "palgu":   { "minVersion": "0.1.57", "startWaitMs": 20000 },
     "ui":      { "band": true, "tags": "routed" },
     "summary": true
   }
@@ -621,6 +641,7 @@ A config that puts every tier on a Claude member, with Fable for the hardest tur
 | `/route claude/sonnet`, `/route kimi/highspeed`, `/route codex/gpt-5.6-terra` | Pin a family member (`claude/sonnet` runs on your Claude login) |
 | `/route claude/auto`, `/route kimi/auto`, `/route codex/auto` | Pin a family; each prompt is still scored and the tier picks the member |
 | `/route codex` | Pin Codex on its default model |
+| `/route palgu`, `/route palgu/flow` | Hand each turn to the Palgu CLI (`palgu -p`), or start each as a background Palgu Flow; see [Palgu as a child](#palgu-as-a-child) |
 
 `/status` is Claude Code's own command and a mod cannot add to it; `/route status` is the mod's equivalent, and the route line under every answer names the family and member (`route: claude-sonnet-5-5 (claude/auto → sonnet) · coding 5/10 code via ollama · child 9s`).
 

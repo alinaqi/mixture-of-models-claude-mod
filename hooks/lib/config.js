@@ -23,7 +23,7 @@ const CLAUDE_FAMILY = {
 // `<family>/<member>` and `<family>/auto` route values. `auto` maps a tier to a member, and
 // `criticalPlus` (opt-in) to the member a 10/10 critical turn takes. Codex takes any model id.
 function familiesFor(p) {
-  return { claude: CLAUDE_FAMILY, ...p.families, codex: { members: {}, auto: {} } }
+  return { claude: CLAUDE_FAMILY, ...p.families, codex: { members: {}, auto: {} }, palgu: { members: { flow: 'flow' }, auto: {} } }
 }
 
 export const DEFAULT_FAMILIES = familiesFor(GENERIC)
@@ -80,6 +80,8 @@ export const DEFAULTS = {
   // sandbox: read-only unless you opt in (codex exec cannot ask before a write); allowOutsideGit
   // adds --skip-git-repo-check; args adds flags but never widens the sandbox (codex.js).
   codex: { auth: 'palgu', baseUrl: '', sandbox: 'read-only', allowOutsideGit: false, args: [] },
+  // The Palgu CLI child (ADR 0006): the version it needs, and how long a turn waits for a Flow to start.
+  palgu: { minVersion: '0.1.57', startWaitMs: 20000 },
   // The band above the prompt, and which replies get a provenance tag: 'routed', 'all' or 'off'.
   ui: { band: true, tags: 'routed' },
   summary: true,
@@ -140,6 +142,7 @@ export function parseConfig(text, options) {
     child: { ...DEFAULTS.child, auth: p.auth, identify: p.identify, ...(router.child || {}) },
     families: mergeFamilies(router.families, familiesFor(p)),
     codex: { ...DEFAULTS.codex, ...(router.codex || {}) },
+    palgu: { ...DEFAULTS.palgu, ...(router.palgu || {}) },
     ui: { ...DEFAULTS.ui, ...(router.ui || {}) },
     summary: router.summary === undefined ? DEFAULTS.summary : router.summary,
     prices: { ...DEFAULTS.prices, ...(router.prices || {}) },

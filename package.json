@@ -10,7 +10,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node scripts/test-pure.mjs && node --test integrations/cli/test/*.test.mjs integrations/opencode/test/*.test.mjs",
+    "test": "node scripts/test-pure.mjs && node --test integrations/cli/test/*.test.mjs integrations/opencode/test/*.test.mjs tests/node/*.test.mjs",
     "test:mod": "claude plugin test",
     "validate": "claude plugin validate --strict .",
     "changelog": "node scripts/check-changelog.mjs",
